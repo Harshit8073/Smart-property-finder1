@@ -10,7 +10,6 @@ const defaultCenter = {
   lng: 78.9629,
 };
 
-// Fix default marker icon paths in Vite/React build.
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
@@ -73,16 +72,13 @@ const PropertyMap = ({ properties = [], center }) => {
       />
 
       {properties.map((property) => (
-        <Marker
-          key={property._id}
-          position={[Number(property.lat), Number(property.lng)]}
-        >
+        <Marker key={property.id} position={[Number(property.lat), Number(property.lng)]}>
           <Popup>
             <div className="map-info-window">
               <h4>{property.title}</h4>
               <p>{property.location}</p>
-              <p>₹{Number(property.price).toLocaleString("en-IN")}</p>
-              <p>⭐ {property.rating}</p>
+              <p>Rs {Number(property.price).toLocaleString("en-IN")}</p>
+              <p>Rating: {property.rating}</p>
             </div>
           </Popup>
         </Marker>

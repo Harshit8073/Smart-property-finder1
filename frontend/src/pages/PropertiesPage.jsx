@@ -28,7 +28,7 @@ const PropertiesPage = () => {
   const [favorites, setFavorites] = useState([]);
 
   const favoriteIds = useMemo(() => {
-    return new Set(favorites.map((property) => String(property._id || property)));
+    return new Set(favorites.map((property) => String(property.id || property)));
   }, [favorites]);
 
   const fetchFavorites = async () => {
@@ -52,7 +52,7 @@ const PropertiesPage = () => {
     try {
       const params = {
         ...activeFilters,
-        sortBy: "createdAt",
+        sortBy: "created_at",
         sortOrder: "desc",
         limit: 24,
       };
@@ -62,13 +62,14 @@ const PropertiesPage = () => {
       });
 
       const response = await axiosClient.get("/properties", { params });
-      setProperties(response.data.data || []);
+      const nextProperties = response.data.data || [];
+      setProperties(nextProperties);
       setPagination(response.data.pagination || null);
 
-      if ((response.data.data || []).length > 0) {
+      if (nextProperties.length > 0) {
         setMapCenter({
-          lat: Number(response.data.data[0].lat),
-          lng: Number(response.data.data[0].lng),
+          lat: Number(nextProperties[0].lat),
+          lng: Number(nextProperties[0].lng),
         });
       }
     } catch (apiError) {
@@ -244,19 +245,17 @@ const PropertiesPage = () => {
           <div className="info-box">No properties found for selected filters.</div>
         ) : (
           <div className="card-grid">
-            {properties.map((property) => {
-              return (
-                <PropertyCard
-                  key={property._id}
-                  property={property}
-                  isFavorite={favoriteIds.has(String(property._id))}
-                  onToggleFavorite={handleToggleFavorite}
-                  onDelete={isAdmin ? handleDeleteProperty : null}
-                  canEdit={isAdmin}
-                  showOwner
-                />
-              );
-            })}
+            {properties.map((property) => (
+              <PropertyCard
+                key={property.id}
+                property={property}
+                isFavorite={favoriteIds.has(String(property.id))}
+                onToggleFavorite={handleToggleFavorite}
+                onDelete={isAdmin ? handleDeleteProperty : null}
+                canEdit={isAdmin}
+                showOwner
+              />
+            ))}
           </div>
         )}
       </section>

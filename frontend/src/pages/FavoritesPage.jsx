@@ -28,7 +28,7 @@ const FavoritesPage = () => {
   const handleToggleFavorite = async (propertyId) => {
     try {
       await axiosClient.post(`/properties/${propertyId}/favorite`);
-      setFavorites((prev) => prev.filter((property) => String(property._id) !== String(propertyId)));
+      setFavorites((prev) => prev.filter((property) => String(property.id) !== String(propertyId)));
     } catch (apiError) {
       setError(apiError.response?.data?.message || "Unable to update favorites");
     }
@@ -53,7 +53,7 @@ const FavoritesPage = () => {
         <div className="card-grid">
           {favorites.map((property) => (
             <PropertyCard
-              key={property._id}
+              key={property.id}
               property={property}
               isFavorite
               onToggleFavorite={handleToggleFavorite}

@@ -12,7 +12,6 @@ const buildPriceBuckets = (minPrice, maxPrice, bucketCount = 6) => {
   const safeBucketCount = Math.max(bucketCount, 3);
   const spread = maxPrice - minPrice;
   const step = Math.max(Math.ceil(spread / safeBucketCount), 1);
-
   const start = Math.max(Math.floor(minPrice / step) * step, 0);
 
   const boundaries = [];
@@ -23,88 +22,37 @@ const buildPriceBuckets = (minPrice, maxPrice, bucketCount = 6) => {
   return boundaries;
 };
 
-const formatRange = (from, to) => `₹${Number(from).toLocaleString("en-IN")} - ₹${Number(to).toLocaleString("en-IN")}`;
+const formatRange = (from, to) => `Rs ${Number(from).toLocaleString("en-IN")} - Rs ${Number(to).toLocaleString("en-IN")}`;
 
 const getAnalytics = async (req, res, next) => {
   try {
-    const [avgPriceByLocation, popularLocations, priceStats] = await Promise.all([
-      Property.aggregate([
-        {
-          $group: {
-            _id: "$location",
-            averagePrice: { $avg: "$price" },
-            count: { $sum: 1 },
-          },
-        },
-        { $sort: { averagePrice: -1 } },
-        { $limit: 10 },
-        {
-          $project: {
-            _id: 0,
-            location: "$_id",
-            averagePrice: { $round: ["$averagePrice", 0] },
-            count: 1,
-          },
-        },
-      ]),
-      Property.aggregate([
-        {
-          $group: {
-            _id: "$location",
-            value: { $sum: 1 },
-          },
-        },
-        { $sort: { value: -1 } },
-        { $limit: 8 },
-        {
-          $project: {
-            _id: 0,
-            name: "$_id",
-            value: 1,
-          },
-        },
-      ]),
-      Property.aggregate([
-        {
-          $group: {
-            _id: null,
-            minPrice: { $min: "$price" },
-            maxPrice: { $max: "$price" },
-          },
-        },
-      ]),
+    const [avgPriceByLocation, popularLocations, priceStats, allProperties] = await Promise.all([
+      Property.getAveragePriceByLocation(10),
+      Property.getPopularLocations(8),
+      Property.getPriceAnalytics(),
+      Property.getProperties({}, { sortBy: "price", sortOrder: "asc" }),
     ]);
 
-    const stats = priceStats[0] || { minPrice: null, maxPrice: null };
-    const boundaries = buildPriceBuckets(stats.minPrice, stats.maxPrice);
+    const boundaries = buildPriceBuckets(priceStats?.minPrice ?? null, priceStats?.maxPrice ?? null);
 
-    const rawPriceDistribution = await Property.aggregate([
-      {
-        $bucket: {
-          groupBy: "$price",
-          boundaries,
-          default: "overflow",
-          output: {
-            count: { $sum: 1 },
-          },
-        },
-      },
-      { $sort: { _id: 1 } },
-    ]);
-
-    const priceDistribution = rawPriceDistribution
-      .filter((item) => item._id !== "overflow")
-      .map((item, index, arr) => {
-        const from = item._id;
-        const to = arr[index + 1]?._id || boundaries[index + 1] || from;
+    const priceDistribution = boundaries
+      .slice(0, -1)
+      .map((from, index) => {
+        const to = boundaries[index + 1];
+        const isLastBucket = index === boundaries.length - 2;
+        const count = allProperties.filter((property) => {
+          const price = Number(property.price);
+          return isLastBucket ? price >= from && price <= to : price >= from && price < to;
+        }).length;
 
         return {
           range: formatRange(from, to),
-          count: item.count,
+          count,
           from,
           to,
         };
-      });
+      })
+      .filter((bucket) => bucket.count > 0);
 
     return res.status(200).json({
       avgPriceByLocation,

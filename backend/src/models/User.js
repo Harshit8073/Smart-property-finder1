@@ -1,45 +1,41 @@
-const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
+const db = require("../config/db");
 
 const USER_ROLES = ["Admin", "User"];
 
-const userSchema = new mongoose.Schema(
-  {
-    email: {
-      type: String,
-      required: true,
-      unique: true,
-      lowercase: true,
-      trim: true,
-    },
-    password: {
-      type: String,
-      required: true,
-      minlength: 6,
-    },
-    role: {
-      type: String,
-      enum: USER_ROLES,
-      default: "User",
-      required: true,
-    },
-    favorites: [
-      {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: "Property",
-      },
-    ],
-  },
-  {
-    timestamps: true,
-  }
-);
+async function findUserByEmail(email) {
+  const [rows] = await db.query("SELECT * FROM users WHERE email = ?", [email]);
+  return rows[0] || null;
+}
 
-userSchema.index({ role: 1 });
+async function createUser({ email, password, role, name }) {
+  const [result] = await db.query(
+    "INSERT INTO users (email, password, role, name) VALUES (?, ?, ?, ?)",
+    [email, password, role, name || null]
+  );
+  const [rows] = await db.query("SELECT * FROM users WHERE id = ?", [result.insertId]);
+  return rows[0];
+}
 
-userSchema.methods.comparePassword = function comparePassword(candidatePassword) {
-  return bcrypt.compare(candidatePassword, this.password);
+async function findUserById(id) {
+  const [rows] = await db.query("SELECT * FROM users WHERE id = ?", [id]);
+  return rows[0] || null;
+}
+
+async function getUsersExcluding(userId) {
+  const [rows] = await db.query("SELECT * FROM users WHERE id <> ?", [userId]);
+  return rows;
+}
+
+async function comparePassword(candidatePassword, hash) {
+  return bcrypt.compare(candidatePassword, hash);
+}
+
+module.exports = {
+  USER_ROLES,
+  findUserByEmail,
+  createUser,
+  findUserById,
+  getUsersExcluding,
+  comparePassword,
 };
-
-module.exports = mongoose.model("User", userSchema);
-module.exports.USER_ROLES = USER_ROLES;

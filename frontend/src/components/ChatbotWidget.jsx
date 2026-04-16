@@ -95,8 +95,8 @@ const ChatbotWidget = () => {
                 {message.properties.length > 0 && (
                   <div className="chat-property-list">
                     {message.properties.map((property) => (
-                      <Link key={property._id} to={`/properties/${property._id}`} onClick={() => setIsOpen(false)}>
-                        {property.title} • ₹{Number(property.price).toLocaleString("en-IN")}
+                      <Link key={property.id} to={`/properties/${property.id}`} onClick={() => setIsOpen(false)}>
+                        {property.title} - Rs {Number(property.price).toLocaleString("en-IN")}
                       </Link>
                     ))}
                   </div>

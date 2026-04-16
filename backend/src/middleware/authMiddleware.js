@@ -3,7 +3,7 @@ const User = require("../models/User");
 
 const attachUserFromToken = async (token) => {
   const decoded = jwt.verify(token, process.env.JWT_SECRET);
-  const user = await User.findById(decoded.id).select("-password");
+  const user = await User.findUserById(decoded.id);
   if (!user) {
     return null;
   }

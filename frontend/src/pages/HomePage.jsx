@@ -21,7 +21,7 @@ const HomePage = () => {
     try {
       const [recommendationResponse, featuredResponse] = await Promise.all([
         axiosClient.get("/properties/recommend-advanced"),
-        axiosClient.get("/properties", { params: { limit: 6, sortBy: "createdAt", sortOrder: "desc" } }),
+        axiosClient.get("/properties", { params: { limit: 6, sortBy: "created_at", sortOrder: "desc" } }),
       ]);
 
       setRecommended(recommendationResponse.data.data || []);
@@ -89,7 +89,7 @@ const HomePage = () => {
               Recommend
             </button>
           </form>
-          <p className="small-text">Uses hybrid content-based + user preference recommendation logic</p>
+          <p className="small-text">Uses hybrid content-based and user preference recommendation logic</p>
         </div>
       </section>
 
@@ -106,7 +106,7 @@ const HomePage = () => {
         ) : (
           <div className="card-grid">
             {recommended.map((property) => (
-              <PropertyCard key={property._id} property={property} />
+              <PropertyCard key={property.id} property={property} />
             ))}
           </div>
         )}

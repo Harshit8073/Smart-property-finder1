@@ -34,7 +34,7 @@ const AddPropertyPage = () => {
 
     try {
       const response = await axiosClient.post("/properties", formData);
-      navigate(`/properties/${response.data._id}`);
+      navigate(`/properties/${response.data.id}`);
     } catch (apiError) {
       setError(apiError.response?.data?.message || "Failed to create property");
     } finally {

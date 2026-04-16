@@ -1,5 +1,6 @@
 const Property = require("../models/Property");
 const User = require("../models/User");
+const Favorite = require("../models/Favorite");
 const { calculateRecommendationScore } = require("../utils/recommendation");
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -54,7 +55,6 @@ const createPreferenceProfile = (favoriteProperties = []) => {
 
   const locationCounts = new Map();
   const typeCounts = new Map();
-
   let totalPrice = 0;
 
   favoriteProperties.forEach((property) => {
@@ -89,6 +89,16 @@ const overlapRatio = (setA, setB) => {
   return shared / Math.max(setA.size, setB.size);
 };
 
+const groupFavoritesByUser = (favoriteMappings = []) =>
+  favoriteMappings.reduce((acc, item) => {
+    const userId = String(item.user_id);
+    if (!acc.has(userId)) {
+      acc.set(userId, new Set());
+    }
+    acc.get(userId).add(String(item.property_id));
+    return acc;
+  }, new Map());
+
 const getProperties = async (req, res, next) => {
   try {
     const {
@@ -97,55 +107,34 @@ const getProperties = async (req, res, next) => {
       maxPrice,
       type,
       minRating,
-      sortBy = "createdAt",
+      sortBy = "created_at",
       sortOrder = "desc",
       page = 1,
       limit = 12,
     } = req.query;
 
     const filter = {};
+    if (location) filter.location = location;
+    if (minPrice) filter.minPrice = minPrice;
+    if (maxPrice) filter.maxPrice = maxPrice;
+    if (type) filter.type = String(type).split(",").map((item) => item.trim()).filter(Boolean);
+    if (minRating) filter.minRating = minRating;
 
-    if (location) {
-      filter.location = { $regex: location, $options: "i" };
-    }
-
-    if (minPrice || maxPrice) {
-      filter.price = {};
-      if (minPrice) filter.price.$gte = Number(minPrice);
-      if (maxPrice) filter.price.$lte = Number(maxPrice);
-    }
-
-    if (type) {
-      const selectedTypes = String(type)
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean);
-
-      if (selectedTypes.length > 0) {
-        filter.type = { $in: selectedTypes };
-      }
-    }
-
-    if (minRating) {
-      filter.rating = { $gte: Number(minRating) };
-    }
-
-    const allowedSortFields = ["createdAt", "price", "rating", "title"];
-    const safeSortBy = allowedSortFields.includes(sortBy) ? sortBy : "createdAt";
-    const safeSortOrder = sortOrder === "asc" ? 1 : -1;
-
+    const allowedSortFields = ["created_at", "price", "rating", "title", "id"];
+    const safeSortBy = allowedSortFields.includes(sortBy) ? sortBy : "created_at";
+    const safeSortOrder = sortOrder === "asc" ? "asc" : "desc";
     const safePage = Math.max(Number(page) || 1, 1);
     const safeLimit = Math.min(Math.max(Number(limit) || 12, 1), 100);
-    const skip = (safePage - 1) * safeLimit;
+    const offset = (safePage - 1) * safeLimit;
 
-    const [total, properties] = await Promise.all([
-      Property.countDocuments(filter),
-      Property.find(filter)
-        .sort({ [safeSortBy]: safeSortOrder })
-        .skip(skip)
-        .limit(safeLimit)
-        .populate("createdBy", "email role")
-        .lean(),
+    const [properties, total] = await Promise.all([
+      Property.getProperties(filter, {
+        sortBy: safeSortBy,
+        sortOrder: safeSortOrder,
+        limit: safeLimit,
+        offset,
+      }),
+      Property.countProperties(filter),
     ]);
 
     return res.status(200).json({
@@ -154,7 +143,7 @@ const getProperties = async (req, res, next) => {
         page: safePage,
         limit: safeLimit,
         total,
-        totalPages: Math.ceil(total / safeLimit),
+        totalPages: Math.max(Math.ceil(total / safeLimit), 1),
       },
     });
   } catch (error) {
@@ -164,12 +153,10 @@ const getProperties = async (req, res, next) => {
 
 const getPropertyById = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id).populate("createdBy", "email role").lean();
-
+    const property = await Property.getPropertyById(req.params.id);
     if (!property) {
       return res.status(404).json({ message: "Property not found" });
     }
-
     return res.status(200).json(property);
   } catch (error) {
     next(error);
@@ -178,15 +165,14 @@ const getPropertyById = async (req, res, next) => {
 
 const createProperty = async (req, res, next) => {
   try {
-    const { title, description, location, price, type, rating, lat, lng } = req.body;
-
+    const { title, description, location, price, type, rating, lat, lng, image_url } = req.body;
     if (!title || !location || !price || !type || rating === undefined || lat === undefined || lng === undefined) {
       return res.status(400).json({
         message: "title, location, price, type, rating, lat, and lng are required",
       });
     }
 
-    const property = await Property.create({
+    const property = await Property.createProperty({
       title,
       description,
       location,
@@ -195,7 +181,8 @@ const createProperty = async (req, res, next) => {
       rating: Number(rating),
       lat: Number(lat),
       lng: Number(lng),
-      createdBy: req.user._id,
+      image_url,
+      owner_id: req.user.id,
     });
 
     return res.status(201).json(property);
@@ -206,13 +193,12 @@ const createProperty = async (req, res, next) => {
 
 const updateProperty = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
-
+    const property = await Property.getPropertyById(req.params.id);
     if (!property) {
       return res.status(404).json({ message: "Property not found" });
     }
 
-    const updatableFields = ["title", "description", "location", "price", "type", "rating", "lat", "lng"];
+    const updatableFields = ["title", "description", "location", "price", "type", "rating", "lat", "lng", "image_url"];
     const updateData = {};
 
     updatableFields.forEach((field) => {
@@ -226,21 +212,7 @@ const updateProperty = async (req, res, next) => {
     if (updateData.lat !== undefined) updateData.lat = Number(updateData.lat);
     if (updateData.lng !== undefined) updateData.lng = Number(updateData.lng);
 
-    if (updateData.lat !== undefined || updateData.lng !== undefined) {
-      const nextLat = updateData.lat !== undefined ? updateData.lat : property.lat;
-      const nextLng = updateData.lng !== undefined ? updateData.lng : property.lng;
-      updateData.geoLocation = {
-        type: "Point",
-        coordinates: [nextLng, nextLat],
-      };
-    }
-
-    const updatedProperty = await Property.findByIdAndUpdate(
-      req.params.id,
-      { $set: updateData },
-      { new: true, runValidators: true }
-    );
-
+    const updatedProperty = await Property.updateProperty(req.params.id, updateData);
     return res.status(200).json(updatedProperty);
   } catch (error) {
     next(error);
@@ -249,14 +221,12 @@ const updateProperty = async (req, res, next) => {
 
 const deleteProperty = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
-
+    const property = await Property.getPropertyById(req.params.id);
     if (!property) {
       return res.status(404).json({ message: "Property not found" });
     }
 
-    await property.deleteOne();
-
+    await Property.deleteProperty(req.params.id);
     return res.status(200).json({ message: "Property deleted successfully" });
   } catch (error) {
     next(error);
@@ -271,37 +241,8 @@ const autocompleteLocations = async (req, res, next) => {
       return res.status(200).json([]);
     }
 
-    const suggestions = await Property.aggregate([
-      {
-        $match: {
-          location: {
-            $regex: q,
-            $options: "i",
-          },
-        },
-      },
-      {
-        $group: {
-          _id: "$location",
-        },
-      },
-      {
-        $project: {
-          _id: 0,
-          value: "$_id",
-        },
-      },
-      {
-        $sort: {
-          value: 1,
-        },
-      },
-      {
-        $limit: 10,
-      },
-    ]);
-
-    return res.status(200).json(suggestions.map((item) => item.value));
+    const suggestions = await Property.getDistinctLocations(q, 10);
+    return res.status(200).json(suggestions);
   } catch (error) {
     next(error);
   }
@@ -323,20 +264,7 @@ const nearbyProperties = async (req, res, next) => {
       return res.status(400).json({ message: "lat, lng, and radiusKm must be valid numbers" });
     }
 
-    const properties = await Property.find({
-      geoLocation: {
-        $near: {
-          $geometry: {
-            type: "Point",
-            coordinates: [numericLng, numericLat],
-          },
-          $maxDistance: numericRadiusKm * 1000,
-        },
-      },
-    })
-      .limit(50)
-      .lean();
-
+    const properties = await Property.getNearbyProperties(numericLat, numericLng, numericRadiusKm, 50);
     return res.status(200).json(properties);
   } catch (error) {
     next(error);
@@ -346,7 +274,7 @@ const nearbyProperties = async (req, res, next) => {
 const getRecommendations = async (req, res, next) => {
   try {
     const { preferredLocation = "" } = req.query;
-    const properties = await Property.find().lean();
+    const properties = await Property.getProperties({}, { sortBy: "rating", sortOrder: "desc" });
 
     const ranked = properties
       .map((property) => ({
@@ -365,12 +293,11 @@ const getRecommendations = async (req, res, next) => {
 const getAdvancedRecommendations = async (req, res, next) => {
   try {
     const { propertyId, preferredLocation, preferredType, preferredMaxPrice, limit = 5 } = req.query;
-
     const safeLimit = Math.min(Math.max(Number(limit) || 5, 1), 20);
 
     let targetProperty = null;
     if (propertyId) {
-      targetProperty = await Property.findById(propertyId).lean();
+      targetProperty = await Property.getPropertyById(propertyId);
       if (!targetProperty) {
         return res.status(404).json({ message: "Reference property not found" });
       }
@@ -379,16 +306,13 @@ const getAdvancedRecommendations = async (req, res, next) => {
     const recommendationContext = {
       location: preferredLocation || targetProperty?.location,
       type: preferredType || targetProperty?.type,
-      price:
-        preferredMaxPrice !== undefined
-          ? Number(preferredMaxPrice)
-          : targetProperty?.price,
+      price: preferredMaxPrice !== undefined ? Number(preferredMaxPrice) : targetProperty?.price,
       maxPrice: preferredMaxPrice !== undefined ? Number(preferredMaxPrice) : null,
     };
 
-    const allProperties = await Property.find().lean();
-
-    const currentUserId = req.user?._id ? String(req.user._id) : null;
+    const allProperties = await Property.getProperties({}, { sortBy: "rating", sortOrder: "desc" });
+    const propertyById = new Map(allProperties.map((property) => [String(property.id), property]));
+    const currentUserId = req.user?.id ? String(req.user.id) : null;
 
     let currentUserFavorites = [];
     let currentFavoriteIds = new Set();
@@ -399,36 +323,33 @@ const getAdvancedRecommendations = async (req, res, next) => {
     };
 
     if (currentUserId) {
-      const currentUser = await User.findById(currentUserId)
-        .populate("favorites", "_id location type price rating")
-        .lean();
-
-      currentUserFavorites = currentUser?.favorites || [];
-      currentFavoriteIds = new Set(currentUserFavorites.map((property) => String(property._id)));
+      currentUserFavorites = await Favorite.getFavoritesByUser(currentUserId);
+      currentFavoriteIds = new Set(currentUserFavorites.map((property) => String(property.id)));
       preferenceProfile = createPreferenceProfile(currentUserFavorites);
     }
 
     const collaborativeBoost = new Map();
 
     if (currentUserId && currentUserFavorites.length > 0) {
-      const otherUsers = await User.find({
-        _id: { $ne: currentUserId },
-        favorites: { $exists: true, $ne: [] },
-      })
-        .populate("favorites", "_id location type")
-        .lean();
+      const [otherUsers, favoriteMappings] = await Promise.all([
+        User.getUsersExcluding(currentUserId),
+        Favorite.getAllFavoriteMappings(),
+      ]);
 
-      const myFavoriteIds = new Set(currentUserFavorites.map((property) => String(property._id)));
+      const favoritesByUser = groupFavoritesByUser(favoriteMappings);
+      const myFavoriteIds = new Set(currentUserFavorites.map((property) => String(property.id)));
 
       otherUsers.forEach((otherUser) => {
-        const otherFavorites = otherUser.favorites || [];
-        if (!otherFavorites.length) return;
+        const otherFavoriteIds = favoritesByUser.get(String(otherUser.id)) || new Set();
+        if (!otherFavoriteIds.size) return;
 
-        const otherFavoriteIds = new Set(otherFavorites.map((property) => String(property._id)));
+        const otherFavorites = [...otherFavoriteIds]
+          .map((favoriteId) => propertyById.get(String(favoriteId)))
+          .filter(Boolean);
+        if (!otherFavorites.length) return;
 
         const sharedFavorites = [...myFavoriteIds].filter((id) => otherFavoriteIds.has(id));
         const unionCount = new Set([...myFavoriteIds, ...otherFavoriteIds]).size || 1;
-
         const favoriteSimilarity = sharedFavorites.length / unionCount;
 
         const otherProfile = createPreferenceProfile(otherFavorites);
@@ -439,7 +360,7 @@ const getAdvancedRecommendations = async (req, res, next) => {
         if (similarityScore <= 0) return;
 
         otherFavorites.forEach((property) => {
-          const propertyIdValue = String(property._id);
+          const propertyIdValue = String(property.id);
           if (currentFavoriteIds.has(propertyIdValue)) return;
 
           collaborativeBoost.set(
@@ -451,27 +372,22 @@ const getAdvancedRecommendations = async (req, res, next) => {
     }
 
     const ranked = allProperties
-      .filter((property) => (targetProperty ? String(property._id) !== String(targetProperty._id) : true))
+      .filter((property) => (targetProperty ? String(property.id) !== String(targetProperty.id) : true))
       .map((property) => {
         const contentScore = computeContentScore(property, recommendationContext);
-
         let preferenceScore = 0;
 
-        if (currentUserId && !currentFavoriteIds.has(String(property._id))) {
+        if (currentUserId && !currentFavoriteIds.has(String(property.id))) {
           if (preferenceProfile.locations.has(property.location)) preferenceScore += 1.5;
           if (preferenceProfile.types.has(property.type)) preferenceScore += 1.5;
-
           if (preferenceProfile.avgPrice) {
             preferenceScore += scoreByPriceSimilarity(property.price, preferenceProfile.avgPrice);
           }
         }
 
-        const collaborativeScore = collaborativeBoost.get(String(property._id)) || 0;
+        const collaborativeScore = collaborativeBoost.get(String(property.id)) || 0;
         const userBasedScore = preferenceScore + collaborativeScore;
-
-        const finalScore = currentUserId
-          ? contentScore * 0.55 + userBasedScore * 0.45
-          : contentScore;
+        const finalScore = currentUserId ? contentScore * 0.55 + userBasedScore * 0.45 : contentScore;
 
         return {
           ...property,
@@ -497,28 +413,27 @@ const getAdvancedRecommendations = async (req, res, next) => {
 
 const toggleFavorite = async (req, res, next) => {
   try {
-    const property = await Property.findById(req.params.id);
+    const property = await Property.getPropertyById(req.params.id);
     if (!property) {
       return res.status(404).json({ message: "Property not found" });
     }
 
-    const user = await User.findById(req.user._id);
-
-    const exists = user.favorites.some((propertyId) => String(propertyId) === req.params.id);
-
+    const userId = req.user.id;
+    const propertyId = req.params.id;
+    const exists = await Favorite.isFavorite(userId, propertyId);
     let message = "Added to favorites";
+
     if (exists) {
-      user.favorites = user.favorites.filter((propertyId) => String(propertyId) !== req.params.id);
+      await Favorite.removeFavorite(userId, propertyId);
       message = "Removed from favorites";
     } else {
-      user.favorites.push(req.params.id);
+      await Favorite.addFavorite(userId, propertyId);
     }
 
-    await user.save();
-
+    const favorites = await Favorite.getFavoritesByUser(userId);
     return res.status(200).json({
       message,
-      favorites: user.favorites,
+      favorites,
     });
   } catch (error) {
     next(error);
@@ -527,12 +442,9 @@ const toggleFavorite = async (req, res, next) => {
 
 const getFavorites = async (req, res, next) => {
   try {
-    const user = await User.findById(req.user._id).populate({
-      path: "favorites",
-      options: { sort: { createdAt: -1 } },
-    });
-
-    return res.status(200).json(user.favorites);
+    const userId = req.user.id;
+    const favorites = await Favorite.getFavoritesByUser(userId);
+    return res.status(200).json(favorites);
   } catch (error) {
     next(error);
   }

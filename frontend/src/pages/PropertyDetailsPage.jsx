@@ -43,7 +43,7 @@ const PropertyDetailsPage = () => {
 
     try {
       const response = await axiosClient.get("/properties/favorites");
-      const isSaved = response.data.some((item) => String(item._id) === String(id));
+      const isSaved = response.data.some((item) => String(item.id) === String(id));
       setIsFavorite(isSaved);
     } catch {
       setIsFavorite(false);
@@ -112,7 +112,7 @@ const PropertyDetailsPage = () => {
           </button>
           {canEdit && (
             <>
-              <Link className="btn btn-secondary" to={`/edit-property/${property._id}`}>
+              <Link className="btn btn-secondary" to={`/edit-property/${property.id}`}>
                 Edit
               </Link>
               <button className="btn btn-danger" onClick={handleDeleteProperty}>
@@ -138,7 +138,7 @@ const PropertyDetailsPage = () => {
               <strong>Type:</strong> {property.type}
             </div>
             <div>
-              <strong>Rating:</strong> ⭐ {property.rating}
+              <strong>Rating:</strong> {property.rating}
             </div>
             <div>
               <strong>Coordinates:</strong> {property.lat}, {property.lng}
@@ -153,10 +153,7 @@ const PropertyDetailsPage = () => {
 
         <article className="details-card">
           <h3>Location on Map</h3>
-          <PropertyMap
-            properties={[property]}
-            center={{ lat: Number(property.lat), lng: Number(property.lng) }}
-          />
+          <PropertyMap properties={[property]} center={{ lat: Number(property.lat), lng: Number(property.lng) }} />
         </article>
       </section>
     </div>

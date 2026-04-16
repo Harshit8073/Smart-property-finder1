@@ -2,8 +2,9 @@ const express = require("express");
 const cors = require("cors");
 const morgan = require("morgan");
 const dotenv = require("dotenv");
+require('dotenv').config();
 
-const connectDB = require("./config/db");
+// MySQL pool is initialized in models/config/db.js
 const authRoutes = require("./routes/authRoutes");
 const propertyRoutes = require("./routes/propertyRoutes");
 const chatbotRoutes = require("./routes/chatbotRoutes");
@@ -11,7 +12,6 @@ const analyticsRoutes = require("./routes/analyticsRoutes");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 
 dotenv.config();
-connectDB();
 
 const app = express();
 
@@ -25,6 +25,10 @@ app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(morgan("dev"));
 
+app.get("/", (req, res) => {
+  res.status(200).json({ message: "Smart Property Finder API", status: "running" });
+});
+
 app.get("/api/health", (req, res) => {
   res.status(200).json({ status: "ok", service: "Smart Property Finder API" });
 });
@@ -37,7 +41,7 @@ app.use("/api/analytics", analyticsRoutes);
 app.use(notFound);
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 5001;
 app.listen(PORT, () => {
   console.log(`Backend server running on http://localhost:${PORT}`);
 });

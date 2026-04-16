@@ -10,8 +10,8 @@ const toResponseMessage = (query, parsedFilters, count, mode) => {
 
   if (parsedFilters.type) chunks.push(parsedFilters.type);
   if (parsedFilters.location) chunks.push(`in ${parsedFilters.location}`);
-  if (parsedFilters.maxPrice) chunks.push(`under ₹${parsedFilters.maxPrice.toLocaleString("en-IN")}`);
-  if (parsedFilters.minPrice) chunks.push(`above ₹${parsedFilters.minPrice.toLocaleString("en-IN")}`);
+  if (parsedFilters.maxPrice) chunks.push(`under Rs ${parsedFilters.maxPrice.toLocaleString("en-IN")}`);
+  if (parsedFilters.minPrice) chunks.push(`above Rs ${parsedFilters.minPrice.toLocaleString("en-IN")}`);
 
   const summary = chunks.length ? chunks.join(" ") : "your criteria";
 
@@ -39,8 +39,7 @@ const askPropertyAssistant = async (req, res, next) => {
     }
 
     const safeLimit = Math.min(Math.max(Number(limit) || 12, 1), 30);
-
-    const locationCandidates = await Property.distinct("location");
+    const locationCandidates = await Property.getDistinctLocations("", 1000);
 
     const ruleParsed = parseRuleBasedQuery(String(query), locationCandidates);
 
@@ -56,13 +55,13 @@ const askPropertyAssistant = async (req, res, next) => {
       mode = "llm+rule";
     }
 
-    const mongoFilters = buildMongoFiltersFromParsedQuery(finalParsed);
-
-    const properties = await Property.find(mongoFilters)
-      .sort({ rating: -1, price: 1 })
-      .limit(safeLimit)
-      .populate("createdBy", "email role")
-      .lean();
+    const propertyFilters = buildMongoFiltersFromParsedQuery(finalParsed);
+    const properties = await Property.getProperties(propertyFilters, {
+      sortBy: "rating",
+      sortOrder: "desc",
+      limit: safeLimit,
+      offset: 0,
+    });
 
     const assistantMessage = toResponseMessage(String(query), finalParsed, properties.length, mode);
 
